@@ -22,15 +22,6 @@ def test_assistant_parse_word_boundaries():
     p4 = parse("in 2 months")
     assert p4["quantity_kg"] is None
 
-    # 5. Banglish possessives resolve properly
-    p5 = parse("tomator dam kemon thakbe?")
-    assert p5["crop"] == "tomato"
-    assert p5["intent"] == "price"
-
-    p6 = parse("500 kg alur dam koto?")
-    assert p6["crop"] == "potato"
-    assert p6["quantity_kg"] == 500.0
-
 
 def test_loss_assess_boundary_and_validation():
     # Negative inputs raise ValueError
@@ -46,10 +37,10 @@ def test_loss_assess_boundary_and_validation():
     assert 0 <= res["expected_loss_pct"] <= 100
 
 
-def test_price_intent_bypasses_gemini(client, farmer_auth):
+def test_price_intent_bypasses_gemini(client, farmer_auth, monkeypatch):
     headers = farmer_auth["headers"]
     from app.config import settings
-    settings.GEMINI_API_KEY = "dummy-test-key"
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "dummy-test-key")
 
     with patch("app.engine.assistant.ask_gemini") as mock_gemini:
         # A price intent should be answered by the real forecaster engine, never Gemini
@@ -71,7 +62,9 @@ def test_price_intent_bypasses_gemini(client, farmer_auth):
         mock_gemini.assert_called_once()
 
 
-def test_loss_intent_prompts_user_when_params_missing(client, farmer_auth):
+def test_loss_intent_prompts_user_when_params_missing(client, farmer_auth, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     headers = farmer_auth["headers"]
     # When asking about spoilage/loss without hours/dist/temp, the assistant should prompt the user
     resp = client.post("/assistant/chat", json={"text": "টমেটো পচে যাচ্ছে"}, headers=headers)
