@@ -3,6 +3,8 @@ import asyncio
 
 
 def test_login_rate_limit_returns_429(client):
+    from app.main import AUTH_FAILURES
+    AUTH_FAILURES.clear()  # independent of failed logins left behind by earlier tests
     # Attempt 10 bad logins
     bad_phone = "01999999991"
     for _ in range(10):
