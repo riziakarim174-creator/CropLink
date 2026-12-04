@@ -12,19 +12,26 @@ from ..i18n import crop_name, t
 logger = logging.getLogger(__name__)
 
 CROP_WORDS = {
-    "tomato": ["টমেটো", "টমেটোর", "tomato", "tomatoes", "tometo", "tomator", "tometor"],
-    "potato": ["আলু", "আলুর", "potato", "potatoes", "alu", "alur"],
-    "onion": ["পেঁয়াজ", "পেঁয়াজের", "পেয়াজ", "পেয়াজের", "onion", "onions", "peyaj", "peyajer", "piyaj", "piyajer"],
-    "brinjal": ["বেগুন", "বেগুনের", "brinjal", "eggplant", "begun", "beguner"],
-    "chili": ["মরিচ", "মরিচের", "কাঁচামরিচ", "chili", "chilli", "chilies", "chillies", "morich", "moricher"],
-    "cabbage": ["বাঁধাকপি", "বাঁধাকপির", "বাধাকপি", "বাধাকপির", "cabbage", "badhakopi", "badhakopir"],
-    "rice": ["ধান", "ধানের", "চাল", "চালের", "rice", "dhan", "dhaner", "chal", "chaler"],
+    "tomato": ["টমেটো", "tomato", "tomatoes", "tometo"],
+    "potato": ["আলু", "potato", "potatoes", "alu"],
+    "onion": ["পেঁয়াজ", "পেয়াজ", "onion", "onions", "peyaj", "piyaj"],
+    "brinjal": ["বেগুন", "brinjal", "brinjals", "eggplant", "eggplants", "begun"],
+    "chili": ["মরিচ", "chili", "chilli", "chilies", "chillies", "chilis", "morich"],
+    "cabbage": ["বাঁধাকপি", "বাধাকপি", "cabbage", "cabbages", "badhakopi"],
+    "rice": ["ধান", "চাল", "rice", "dhan", "chal"],
 }
 SELL = ["বিক্রি", "বেচ", "bikri", "sell", "wait", "অপেক্ষা", "opekkha", "কখন", "kokhon"]
 PRICE = ["দাম", "দর", "dam", "dor", "price", "ভবিষ্যৎ"]
-LOSS = ["পচে", "নষ্ট", "পচন", "loss", "spoil", "pochon"]
+LOSS = ["পচে", "নষ্ট", "পচন", "loss", "spoil", "spoilage", "spoiled", "rot", "rotting", "pochon"]
 NEG = ["অফার", "offer", "giving", "pay", "bargain", "দিচ্ছে", "দিতে চাইছে", "চাইছে", "কষাকষি", "negotiat", "counter", "দর কম", "dam kom"]
 GREETING = ["কেমন", "hello", "hi", "সালাম", "assalamu", "valo", "bhalo", "নমস্কার", "nomoshkar"]
+MARKET_WORDS = {
+    "Dhaka": ["ঢাকা", "ঢাকায়", "dhaka", "dacca"],
+    "Chattogram": ["চট্টগ্রাম", "চট্টগ্রামে", "chattogram", "chittagong", "ctg"],
+    "Rajshahi": ["রাজশাহী", "রাজশাহীতে", "rajshahi"],
+    "Bogura": ["বগুড়া", "বগুড়ায়", "bogura", "bogra"],
+    "Khulna": ["খুলনা", "খুলনায়", "khulna"],
+}
 BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
 
@@ -36,6 +43,18 @@ def _matches_word(w: str, text: str) -> bool:
 
 def _matches_any(words: list, text: str) -> bool:
     return any(_matches_word(w, text) for w in words)
+
+
+def parse_market(text):
+    """Market named in the text (English or Bangla), or None."""
+    t_clean = (text or "").lower()
+    return next((m for m, ws in MARKET_WORDS.items() if _matches_any(ws, t_clean)), None)
+
+
+def bare_number(text):
+    """A message that is just a number (optionally with kg / কেজি), e.g. the answer to 'how many kg?'."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(কেজি|kg|kgs|কেজি।)?\s*[.!।]?\s*", (text or "").lower().translate(BN_DIGITS))
+    return float(m.group(1)) if m else None
 
 
 def parse(text):
@@ -64,6 +83,9 @@ def parse(text):
         intent = "general"
 
     res = {"intent": intent, "crop": crop, "quantity_kg": qty}
+    market = parse_market(text)
+    if market:
+        res["market"] = market
     if offer_price is not None:
         res["offer_price"] = offer_price
     return res
@@ -90,20 +112,23 @@ def ask_gemini(user_prompt: str, context: dict, lang: str = "bn") -> str:
     if not api_key:
         return ""
 
-    model = (settings.GEMINI_MODEL or "gemini-2.5-flash").strip().replace(" ", "-")
+    model = settings.GEMINI_MODEL or "gemini-3.1-flash-lite"
     if model.startswith("models/"):
         model_endpoint = model.replace("models/", "")
     else:
         model_endpoint = model
 
     system_instruction = (
-        "You are CropLink AI, the official agricultural decision assistant for smallholder farmers and buyers across Bangladesh. "
-        "You understand Bengali (বাংলা), English, and Banglish (phonetic Romanized Bengali, e.g. 'tomator daam kemon thakbe?', 'alu koto kore bikri korbo?', 'pata holud dag hoile ki korbo?'). "
+        "You are CropLink AI, an agricultural assistant for smallholder farmers and buyers in Bangladesh. "
+        "You understand Bengali (বাংলা), English, and Banglish (Romanized Bengali, e.g. 'tomator daam kemon thakbe?', 'alu koto kore bikri korbo?', 'pata holud dag hoile ki korbo?'). "
         "RESPONSE RULES: "
-        "1. Respond directly in the SAME language and style the user asked in. If asked in Banglish, reply in friendly, concise Banglish or clear simple Bengali. If asked in Bangla script, reply in fluent Bengali. If English, reply in English. "
-        "2. Keep replies practical, accurate, and concise (2 to 4 sentences). Never include internal monologue or thinking tags. "
-        "3. Provide actionable advice for Bangladeshi farming, market prices (BDT/kg), disease/pest remedies, and selling vs holding decisions. "
-        "4. Mention CropLink features (Decide, Fair Price Forecast, Smart Grading) when relevant."
+        "1. Reply in the SAME language and style the user used (Bangla script -> Bangla, Banglish -> simple Bangla or Banglish, English -> English). "
+        "2. Answer any question about agriculture: crops, seeds, soil, fertilizer, irrigation, pests and diseases, weather and farming, harvesting, post-harvest handling, storage, transport, grading, packaging, selling, marketing, pooling and negotiation. "
+        "If the question is clearly NOT about farming, food crops or agricultural markets, politely say you can only help with agriculture and suggest a farming question instead. "
+        "3. Be practical and concise (3 to 6 short sentences, or short steps). Never include internal monologue or thinking tags. "
+        "4. NEVER state a specific market price, price forecast or income figure unless it appears in the Context block below; if the user asks for a price that is not in Context, tell them to use the CropLink price screen. "
+        "5. Be honest about uncertainty. For pesticide, fungicide or fertilizer, give general guidance only, tell the farmer to follow the product label and to confirm the exact product and dose with the local Department of Agricultural Extension (DAE) officer, and warn about safe handling. "
+        "6. Mention CropLink features (price forecast, sell-or-wait decision, photo grading, pooling) only when they genuinely help."
     )
 
     context_str = json.dumps(context, ensure_ascii=False) if context else ""
@@ -121,13 +146,13 @@ def ask_gemini(user_prompt: str, context: dict, lang: str = "bn") -> str:
         },
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 300,
+            "maxOutputTokens": 1024,
             "topP": 0.9
         }
     }
 
-    # Try primary model, fallback to alternate flash/flash-lite models if needed (up to 8s total budget)
-    models_to_try = [model_endpoint, "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    # Try primary model, fallback to alternate flash-lite model if needed (up to 3 sequential calls, 8s total budget)
+    models_to_try = [model_endpoint, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
     start_time = time.time()
     total_budget = 8.0
     for m in dict.fromkeys(models_to_try):
