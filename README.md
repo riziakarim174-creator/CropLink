@@ -1,4 +1,4 @@
-# CropLink - Backend
+# CropLink (AgriSphere FairMarket) - Backend
 
 AI-powered fair-price market access and demand intelligence for smallholder farmers (Bangladesh first).
 One FastAPI service backed by MongoDB. The **decision engine** (`POST /decision/net-profit`) is the core:
@@ -100,7 +100,8 @@ hint for every failure. It needs the demo accounts (`SEED_DEMO=true`). Unit test
   `data/dam_prices.csv` (`date,crop,market,price`) and labelled photos in `data/images/A|B|C/*.jpg`, delete `models/`, and re-run `python -m app.ml.train_all`.
 - Payments are **simulated**; real bKash/Nagad escrow needs merchant access.
 - Predicted demand needs at least 8 weeks of completed orders, otherwise it reports `insufficient_data`.
-- The assistant is rule-based (prices, sell-or-wait advice, spoilage risk, negotiation). It is not a general-purpose chatbot.
+- The assistant uses Google Gemini when `GEMINI_API_KEY` is set, and falls back to rule-based replies (prices, sell-or-wait advice, spoilage risk, negotiation) otherwise.
+- The web app (`croplink-web`) has a landing page, login/register and a dashboard (today's prices, sell-or-wait decision, price forecast, assistant; Bangla/English). Orders, pooling and photo grading are in the mobile app (`croplink-mobile`).
 - SMS/IVR and route optimization are not implemented.
 
 ## Project layout
