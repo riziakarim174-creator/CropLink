@@ -9,26 +9,27 @@ jobs:
   build-apk:
     name: Build CropLink APK
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: croplink-mobile/package-lock.json
 
       - name: Setup Java JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
       - name: Install Mobile Dependencies
         run: |
@@ -38,16 +39,18 @@ jobs:
       - name: Prebuild Native Android Project
         run: |
           cd croplink-mobile
-          npx expo prebuild --platform android --non-interactive
+          npx expo prebuild --platform android --no-install
 
       - name: Build Android Release APK
         run: |
           cd croplink-mobile/android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: CropLink-Release-APK
           path: croplink-mobile/android/app/build/outputs/apk/release/*.apk
