@@ -98,6 +98,8 @@ C = {
     "risk.low": {"bn": "কম", "en": "low"}, "risk.medium": {"bn": "মাঝারি", "en": "medium"}, "risk.high": {"bn": "বেশি", "en": "high"},
     "chat.help": {"bn": "আমি দাম, বিক্রির সঠিক সময়, নষ্ট হওয়ার ঝুঁকি ও দরদামে সাহায্য করতে পারি। যেমন বলুন: \"৫০০ কেজি টমেটো এখন বিক্রি করব নাকি অপেক্ষা করব?\"",
                   "en": "I can help with prices, the best time to sell, spoilage risk and negotiation. For example: \"Should I sell 500 kg of tomato now or wait?\""},
+    "chat.crop_help": {"bn": "{crop} নিয়ে আমি এসব বলতে পারি: বর্তমান দাম ও পূর্বাভাস, এখন বিক্রি না অপেক্ষা, নষ্ট হওয়ার ঝুঁকি, বায়ারের অফারে দরদাম। যেমন: '{crop}-এর দাম কত?' বা '৫০০ কেজি {crop} এখন বেচব না অপেক্ষা করব?'। চাষ বা সংরক্ষণের পরামর্শের জন্য স্থানীয় কৃষি সম্প্রসারণ কর্মকর্তার সাথে কথা বলুন।",
+                       "en": "For {crop} I can help with: the current price and forecast, sell-now-or-wait, spoilage risk, and negotiating a buyer's offer. For example: 'What is the {crop} price?' or 'Should I sell 500 kg of {crop} now or wait?'. For farming or storage advice, please talk to your local agriculture extension officer."},
     "chat.ask_qty": {"bn": "কত কেজি {crop} আছে বলুন, তাহলে নিট আয়ের হিসাব করে দেব।",
                      "en": "How many kg of {crop} do you have? Then I can calculate the net income."},
     "chat.ask_qty_neg": {"bn": "কত কেজি {crop} আছে বলুন, তাহলে সর্বনিম্ন গ্রহণযোগ্য দাম হিসাব করে দেব।",
