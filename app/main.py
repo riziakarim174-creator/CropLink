@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import hashlib
-import hmac
 import io
 import json
 import re
@@ -77,16 +76,6 @@ async def language_middleware(request, call_next):
         return await call_next(request)
     finally:
         i18n.LANG.reset(token)
-
-
-@app.middleware("http")
-async def security_headers_middleware(request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    return response
 
 
 @app.middleware("http")
@@ -446,7 +435,7 @@ class ChatIn(BaseModel):
     message: Optional[str] = Field(default=None, max_length=1000)
     market: str = "Dhaka"
     farmer_id: Optional[str] = None
-    quantity_kg: Optional[float] = Field(default=None, gt=0)
+    quantity_kg: Optional[float] = None
     grade: Literal["A", "B", "C"] = "B"
     context: Optional[dict] = None
 
@@ -538,7 +527,7 @@ async def resolve_temp(temp, location):
 
 
 # ---------------------------------------------------------------- system
-@app.api_route("/health", methods=["GET", "HEAD"])
+@app.get("/health")
 async def health():
     try:
         ok = await db().ping()
@@ -566,7 +555,7 @@ async def health():
 
 
 
-@app.api_route("/", methods=["GET", "HEAD"])
+@app.get("/")
 async def root():
     return {"name": "AgriSphere FairMarket API", "status": "running", "docs": "/docs", "health": "/health",
             "languages": list(i18n.SUPPORTED)}
@@ -583,24 +572,17 @@ async def meta(lang: Optional[str] = Query(default=None, description="bn or en")
 
 # ---------------------------------------------------------------- auth (MongoDB users)
 class RegisterIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    phone: str = Field(min_length=6, max_length=32)
-    password: str = Field(min_length=6, max_length=128)
+    name: str
+    phone: str = Field(min_length=6)
+    password: str = Field(min_length=6)
     role: str = Field(description="farmer | buyer")
     district: Optional[str] = "Dhaka"
     org_type: Optional[str] = None
 
-    @field_validator("name")
-    def val_name(cls, v):
-        s = v.strip()
-        if not s:
-            raise ValueError("Name cannot be empty")
-        return s
-
 
 class LoginIn(BaseModel):
-    phone: str = Field(min_length=1, max_length=32)
-    password: str = Field(min_length=1, max_length=128)
+    phone: str
+    password: str
 
 
 # In-memory rate limiter for auth (login/register)
@@ -622,10 +604,6 @@ def _check_auth_rate_limit(keys: List[str]):
 
 def _record_auth_failure(keys: List[str]):
     now = time.time()
-    if len(AUTH_FAILURES) > 2000:
-        expired = [k for k, ts in AUTH_FAILURES.items() if not any(now - t < AUTH_RATE_LIMIT_WINDOW for t in ts)]
-        for k in expired:
-            AUTH_FAILURES.pop(k, None)
     for k in keys:
         failures = [t for t in AUTH_FAILURES.setdefault(k, []) if now - t < AUTH_RATE_LIMIT_WINDOW]
         failures.append(now)
@@ -643,10 +621,6 @@ async def register(r: RegisterIn, request: Request):
     client_ip = request.client.host if request.client else "unknown"
     rate_keys = [f"ip:{client_ip}", f"phone:{phone}"]
     _check_auth_rate_limit(rate_keys)
-
-    if len(phone) < 6:
-        _record_auth_failure(rate_keys)
-        raise HTTPException(422, "Phone number must be at least 6 digits")
 
     if r.role not in ("farmer", "buyer"):
         _record_auth_failure(rate_keys)
@@ -729,9 +703,9 @@ async def me(cred: Optional[HTTPAuthorizationCredentials] = Depends(bearer)):
 
 
 class ProfileUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=120)
-    district: Optional[str] = Field(default=None, max_length=80)
-    phone: Optional[str] = Field(default=None, max_length=32)
+    name: Optional[str] = None
+    district: Optional[str] = None
+    phone: Optional[str] = None
 
 
 @public.put("/me")
@@ -744,14 +718,12 @@ async def update_me(p: ProfileUpdate, cred: Optional[HTTPAuthorizationCredential
         raise HTTPException(422, t("err.admin_edit"))
     
     fields = {}
-    if p.name and p.name.strip():
-        fields["name"] = p.name.strip()
-    if p.district and p.district.strip():
-        fields["location"] = p.district.strip()
-    if p.phone is not None:
+    if p.name:
+        fields["name"] = p.name
+    if p.district:
+        fields["location"] = p.district
+    if p.phone:
         norm_phone = auth.normalize_phone(p.phone)
-        if len(norm_phone) < 6:
-            raise HTTPException(422, "Phone number must be at least 6 digits")
         existing = await db().list("users", {"phone": norm_phone}, 1)
         if existing and existing[0]["id"] != payload["sub"]:
             raise HTTPException(409, t("err.phone_exists"))
@@ -932,8 +904,8 @@ async def create_demand(d: DemandIn, u: Optional[dict] = Depends(user_dep)):
     check_crop_market(d.crop)
     buyer = need(await db().get("buyers", d.buyer_id), "Buyer")
     doc = {"id": new_id("demand"), **d.model_dump(), "location": d.location.as_loc(),
-           "min_quantity_kg": d.min_quantity_kg if d.min_quantity_kg is not None else d.quantity_kg,
-           "buyer_name": buyer["name"], "status": "open", "kind": "confirmed", "created_at": now_iso()}
+           "min_quantity_kg": d.min_quantity_kg or d.quantity_kg, "buyer_name": buyer["name"],
+           "status": "open", "kind": "confirmed", "created_at": now_iso()}
     return await db().insert("demands", doc)
 
 
@@ -974,7 +946,7 @@ async def decision(req: DecisionIn):
     heat = 1.0 + max(0.0, temp - 25) * 0.06
     if req.farmer_location:
         for o in offers:
-            if o.get("distance_km") is None and o.get("location"):
+            if "distance_km" not in o and o.get("location"):
                 o["distance_km"] = haversine_km(req.farmer_location.as_loc(), o["location"])
     result = netprofit.decide(req.crop, req.quantity_kg, req.grade, price, fc, offers, req.costs, heat,
                               spoilage_per_day=req.spoilage_per_day)
@@ -1302,14 +1274,46 @@ async def demand_radar(crop: Optional[str] = None):
 
 @api.post("/assistant/chat")
 async def chat(m: ChatIn):
-    """Text assistant. Supports Google Gemini API if configured, with intelligent conversational fallback."""
+    """Text assistant. Replies carry a small `context` the client sends back with the next message,
+    so follow-ups such as '500 kg' after 'Should I sell tomato?' are understood."""
+    res = await _chat_core(m)
+    parsed = res.get("parsed") or {}
+    res["context"] = {"crop": parsed.get("crop"), "intent": parsed.get("intent"), "market": parsed.get("market") or m.market}
+    return res
+
+
+_HOURS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ঘণ্টা|ঘন্টা|hours?|hrs?|h)\b")
+_DIST_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(কিমি|kms?|কিলোমিটার|kilomet(?:er|re)s?)\b")
+_TEMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ডিগ্রি|degrees?|c|°c)\b")
+
+
+def _has_loss_details(text):
+    """True when the text gives hours since harvest, distance (km) and temperature (the spoilage engine's inputs)."""
+    low = (text or "").lower()
+    return bool(_HOURS_RE.search(low) and _DIST_RE.search(low) and _TEMP_RE.search(low))
+
+
+async def _chat_core(m: ChatIn):
     user_text = (m.text or m.message or "").strip()
     p = asst.parse(user_text)
+    ctx = m.context if isinstance(m.context, dict) else {}
+    # The market named in the text wins over the default / selected one.
+    market = p.get("market") or m.market
+    if market not in MARKETS:
+        market = "Dhaka"
+    m.market = market
+    # Follow-up: the user only typed a number (e.g. "500") after we asked for the quantity.
+    follow_qty = asst.bare_number(user_text)
+    if follow_qty and not p["crop"] and ctx.get("crop") in CROPS and ctx.get("intent") in ("sell", "negotiate"):
+        p["crop"], p["intent"], p["quantity_kg"] = ctx["crop"], ctx["intent"], follow_qty
     qty = p["quantity_kg"] or m.quantity_kg
     crop = p["crop"]
 
     # 1. Price, sell/wait, negotiate, and loss intents MUST come from real engines (bypass LLM)
-    if crop and p["intent"] in ("price", "sell", "negotiate", "loss"):
+    # A general spoilage question ("how do I reduce spoilage?") goes to the LLM when one is configured;
+    # the risk calculator only runs when the message has hours, km and temperature.
+    general_loss_question = p["intent"] == "loss" and not _has_loss_details(user_text) and bool(settings.GEMINI_API_KEY)
+    if crop and p["intent"] in ("price", "sell", "negotiate", "loss") and not general_loss_question:
         cname = i18n.crop_name(crop)
         fc = STATE["forecaster"].forecast(crop, m.market, await get_series(crop, m.market))
         if p["intent"] == "price":
@@ -1325,9 +1329,9 @@ async def chat(m: ChatIn):
             return {"reply": txt, "source": "rule_based", "parsed": p, "data": res}
         if p["intent"] == "loss":
             # Extract hours, distance, and temperature from user text if present
-            hours_match = re.search(r"(\d+(?:\.\d+)?)\s*(ঘণ্টা|ঘন্টা|hour|hr|h)\b", user_text.lower())
-            dist_match = re.search(r"(\d+(?:\.\d+)?)\s*(কিমি|km|কিলোমিটার|kilometer)\b", user_text.lower())
-            temp_match = re.search(r"(\d+(?:\.\d+)?)\s*(ডিগ্রি|degree|c|°c)\b", user_text.lower())
+            hours_match = _HOURS_RE.search(user_text.lower())
+            dist_match = _DIST_RE.search(user_text.lower())
+            temp_match = _TEMP_RE.search(user_text.lower())
             if hours_match and dist_match and temp_match:
                 h = float(hours_match.group(1))
                 d = float(dist_match.group(1))
@@ -1346,7 +1350,7 @@ async def chat(m: ChatIn):
         return {"reply": asst.fmt_decision(crop, dec, qty), "source": "rule_based", "parsed": p, "data": dec}
 
     # 2. Greeting / general intents: use Gemini if key configured, passing grounded context
-    if user_text and settings.GEMINI_API_KEY:
+    if settings.GEMINI_API_KEY:
         context = {"market": m.market, "crop": crop, "quantity_kg": qty, "grade": m.grade}
         if crop:
             try:
@@ -1372,6 +1376,9 @@ async def chat(m: ChatIn):
             reply = "Hello! I am doing well, thank you. I am your CropLink Agri Assistant. How can I assist you with crop prices or selling decisions today?"
         return {"reply": reply, "source": "rule_based", "parsed": p, "data": None}
 
+    if crop:
+        return {"reply": t("chat.crop_help", crop=i18n.crop_name(crop)), "source": "rule_based", "parsed": p, "data": None}
+
     if not crop:
         if i18n.current_lang() == "bn":
             reply = "আমি ক্রপলিংক এআই সহকারী। আপনি জানতে চাইতে পারেন:\n• 'টমেটোর আজকের দাম কত?'\n• '৫০০ কেজি আলু এখন বেচব না অপেক্ষা করব?'\n• 'গরম আবহাওয়ায় পেঁয়াজ নষ্ট হওয়ার ঝুঁকি কত?'\n• 'বায়ার ৪৫ টাকা অফার করছে, কী করব?'"
@@ -1379,8 +1386,7 @@ async def chat(m: ChatIn):
             reply = "I am CropLink AI Assistant. You can ask:\n• 'What is today's tomato price?'\n• 'Should I sell 500kg potato now or wait?'\n• 'What is the spoilage risk in hot weather?'"
         return {"reply": reply, "source": "rule_based", "parsed": p, "data": None}
 
-    reply = "I am your CropLink Assistant. Ask about prices, selling decisions, or spoilage."
-    return {"reply": reply, "source": "rule_based", "parsed": p, "data": None}
+    return {"reply": t("chat.crop_help", crop=i18n.crop_name(crop)), "source": "rule_based", "parsed": p, "data": None}
 
 
 # ---------------------------------------------------------------- negotiation / alerts / weather
@@ -1520,9 +1526,8 @@ async def batch_from_photo(file: UploadFile = File(...), farmer_id: Optional[str
         raise HTTPException(422, t("err.img_bad"))
 
     loc = {"lat": lat, "lon": lon} if lat is not None and lon is not None else district
-    clean_harvest_date = _validate_iso_date(harvest_date) if harvest_date else dhaka_today().isoformat()
     doc = {"id": new_id("batch"), "farmer_id": fid, "crop": crop, "quantity_kg": quantity_kg, "location": loc,
-           "harvest_date": clean_harvest_date, "grade": grading.get("grade", "B"),
+           "harvest_date": harvest_date or date.today().isoformat(), "grade": grading.get("grade", "B"),
            "grade_confidence": grading.get("confidence", 0.85), "photo_base64": thumb, "photo_url": None, "created_at": now_iso()}
     core = {k: doc[k] for k in ("id", "farmer_id", "crop", "quantity_kg", "harvest_date", "grade", "created_at")}
     doc["passport_hash"] = hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()
@@ -1616,7 +1621,10 @@ async def prices_today(market: str = "Dhaka"):
     out = []
     first_meta = None
     for c in CROPS:
-        series, meta = await get_series_meta(c, market)
+        try:
+            series, meta = await get_series_meta(c, market)
+        except NoRealPriceDataException:
+            continue  # strict mode: show only crops that have real data
         if first_meta is None:
             first_meta = meta
         fc = STATE["forecaster"].forecast(c, market, series)
@@ -1636,6 +1644,8 @@ async def prices_today(market: str = "Dhaka"):
         }
         item.update(meta)
         out.append(item)
+    if not out:
+        raise NoRealPriceDataException("Real price data is required; synthetic data is disallowed")
     resp = {"market": market, "prices": out, "note": t("fc.note")}
     if first_meta:
         resp.update(first_meta)
